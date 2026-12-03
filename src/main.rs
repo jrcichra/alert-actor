@@ -64,8 +64,22 @@ struct Labels {
     cooldown_secs: Option<String>, // Per-alert cooldown override (alert labels are always strings)
 }
 
+/// A reqwest client with a request timeout.
+///
+/// Without one, a wedged alertmanager (or webhook endpoint) pins the poll loop
+/// inside `.send().await` forever: alerts stop being acted on, and nothing is
+/// watching the thing that watches the alerts. The poll loop also runs on a
+/// tokio `interval`, so anything slower than the interval makes the missed ticks
+/// fire back-to-back when it finally returns - bounded, but noisy.
+fn http_client() -> HttpClient {
+    HttpClient::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .unwrap_or_else(|_| HttpClient::new())
+}
+
 async fn get_alerts(alertmanager_url: &str) -> Result<Vec<Alert>, Box<dyn Error>> {
-    let http_client = HttpClient::new();
+    let http_client = http_client();
     let resp = http_client
         .get(alertmanager_url)
         .send()
@@ -204,7 +218,7 @@ async fn main() -> Result<()> {
                                 // Get webhook URL from alert label
                                 if let Some(url) = &alert.labels.webhook_url {
                                     // Send webhook with alert data
-                                    let client = HttpClient::new();
+                                    let client = http_client();
                                     let resp = client.post(url).json(&alert).send().await;
                                     match resp {
                                         Ok(_) => {
